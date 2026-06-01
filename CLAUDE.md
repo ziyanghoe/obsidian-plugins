@@ -36,6 +36,7 @@ npm run build        # Production build
 - UI components use Obsidian's `Modal`, `ItemView`, `PluginSettingTab` classes rather than raw DOM frameworks.
 - Hot-reload during development: copy `main.js` (and `styles.css` if present) into the vault's `.obsidian/plugins/<plugin-id>/` directory.
 - The build script should create a new build folder and put all the files need to be copy to obsidian vault, so that we can easily copy the whole folder to obsidian vault without worrying about missing files.
+- if there is adhoc update, also update the spec files
 
 ## Specs
 All feature specs and architecture docs are in `/specs`.

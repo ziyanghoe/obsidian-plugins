@@ -11,6 +11,7 @@ interface GitHubSyncSettings {
 	branch: string;
 	accessToken: string;
 	syncIntervalMinutes: number;
+	pullIntervalSeconds: number;
 }
 
 const DEFAULT_SETTINGS: GitHubSyncSettings = {
@@ -18,20 +19,24 @@ const DEFAULT_SETTINGS: GitHubSyncSettings = {
 	branch: "main",
 	accessToken: "",
 	syncIntervalMinutes: 5,
+	pullIntervalSeconds: 30,
 };
 
 export default class GitHubSyncPlugin extends Plugin {
 	settings: GitHubSyncSettings;
 	private syncIntervalId: number | null = null;
+	private pullIntervalId: number | null = null;
 
 	async onload() {
 		await this.loadSettings();
 		this.addSettingTab(new GitHubSyncSettingTab(this.app, this));
 		this.startSync();
+		this.startPull();
 	}
 
 	onunload() {
 		this.stopSync();
+		this.stopPull();
 	}
 
 	async loadSettings() {
@@ -52,6 +57,60 @@ export default class GitHubSyncPlugin extends Plugin {
 		if (this.syncIntervalId !== null) {
 			window.clearInterval(this.syncIntervalId);
 			this.syncIntervalId = null;
+		}
+	}
+
+	startPull() {
+		this.stopPull();
+		const intervalMs = this.settings.pullIntervalSeconds * 1_000;
+		this.pullIntervalId = window.setInterval(() => this.performPull(), intervalMs);
+	}
+
+	stopPull() {
+		if (this.pullIntervalId !== null) {
+			window.clearInterval(this.pullIntervalId);
+			this.pullIntervalId = null;
+		}
+	}
+
+	async performPull() {
+		const { repoUrl, branch, accessToken } = this.settings;
+		if (!repoUrl || !branch || !accessToken) return;
+
+		const vaultPath = (this.app.vault.adapter as any).getBasePath
+			? (this.app.vault.adapter as any).getBasePath()
+			: (this.app.vault.adapter as any).basePath;
+
+		if (!existsSync(join(vaultPath, ".git"))) return;
+
+		const authUrl = this.buildAuthUrl();
+		const run = (cmd: string) => execAsync(cmd, { cwd: vaultPath });
+
+		try {
+			const { stdout: pullOut, stderr: pullErr } = await run(
+				`git pull "${authUrl}" "${branch}" --no-rebase`
+			);
+			if ((pullOut + pullErr).includes("CONFLICT")) {
+				new GitErrorModal(
+					this.app,
+					"GitHub Sync — Merge Conflict",
+					"Merge conflicts were detected during pull. Sync has been paused. Resolve the conflicts manually in your git client, then re-enable the plugin."
+				).open();
+				this.stopSync();
+				this.stopPull();
+			}
+		} catch (err: any) {
+			const output: string = (err.stdout ?? "") + (err.stderr ?? "");
+			if (output.includes("CONFLICT")) {
+				new GitErrorModal(
+					this.app,
+					"GitHub Sync — Merge Conflict",
+					"Merge conflicts were detected during pull. Sync has been paused. Resolve the conflicts manually in your git client, then re-enable the plugin."
+				).open();
+				this.stopSync();
+				this.stopPull();
+			}
+			// Other pull errors (e.g. offline) — silently skip until next interval
 		}
 	}
 
@@ -94,7 +153,7 @@ export default class GitHubSyncPlugin extends Plugin {
 
 			const { stdout: status } = await run("git status --porcelain");
 			if (!status.trim()) {
-				return; // nothing to commit
+				return;
 			}
 
 			try {
@@ -130,6 +189,7 @@ export default class GitHubSyncPlugin extends Plugin {
 
 			try {
 				await run(`git push "${authUrl}" "${branch}"`);
+				await run(`git pull "${authUrl}" "${branch}" --no-rebase`);
 			} catch (pushErr: any) {
 				const safeMsg = ((pushErr.stderr ?? "") as string).replace(
 					new RegExp(accessToken, "g"),
@@ -227,7 +287,7 @@ class GitHubSyncSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Sync interval (minutes)")
-			.setDesc("How often to sync. Minimum 1 minute.")
+			.setDesc("How often to commit and push changes. Minimum 1 minute.")
 			.addText((text) =>
 				text
 					.setPlaceholder("5")
@@ -238,6 +298,23 @@ class GitHubSyncSettingTab extends PluginSettingTab {
 							this.plugin.settings.syncIntervalMinutes = parsed;
 							await this.plugin.saveSettings();
 							this.plugin.startSync();
+						}
+					})
+			);
+
+		new Setting(containerEl)
+			.setName("Pull interval (seconds)")
+			.setDesc("How often to pull the latest changes from origin. Minimum 10 seconds.")
+			.addText((text) =>
+				text
+					.setPlaceholder("30")
+					.setValue(String(this.plugin.settings.pullIntervalSeconds))
+					.onChange(async (value) => {
+						const parsed = parseInt(value, 10);
+						if (!isNaN(parsed) && parsed >= 10) {
+							this.plugin.settings.pullIntervalSeconds = parsed;
+							await this.plugin.saveSettings();
+							this.plugin.startPull();
 						}
 					})
 			);
