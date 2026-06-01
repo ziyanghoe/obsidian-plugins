@@ -1,0 +1,10 @@
+{
+  "id": "github-sync-zy",
+  "name": "GitHub Sync Zi Yang",
+  "version": "1.0.0",
+  "minAppVersion": "1.0.0",
+  "description": "Periodically commits and pushes your vault to a GitHub repository.",
+  "author": "Hoe Zi Yang",
+  "authorUrl": "",
+  "isDesktopOnly": true
+}
